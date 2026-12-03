@@ -1,0 +1,474 @@
+# Kororā
+A tiny & fast composable type system for Nix, in Nix.
+
+Named after the [little penguin](https://www.doc.govt.nz/nature/native-animals/birds/birds-a-z/penguins/little-penguin-korora/).
+
+# Features
+
+- Types
+  - Primitive types (`string`, `int`, etc)
+  - Polymorphic types (`union`, `attrsOf`, etc)
+  - Struct types
+
+# Basic usage
+
+## Checking (throws on error)
+
+Korora is primarily intended to wrap around some value with the `check`
+attribute:
+
+```nix
+{ korora }:
+let
+  t = korora.string;
+  value = 1;
+in
+t.check value
+```
+
+On success, `check` returns the value that was passed in.
+On failure, it throws an error message.
+
+## Inspecting (doesn't throw on error)
+
+For cases where it doesn't make sense to throw, the `inspect` attribute can be
+used to determine whether a typecheck passes:
+
+```nix
+{ korora }:
+let
+  t = korora.string;
+  value = 1;
+  error = t.inspect value;
+in
+if error == null then
+  # handle success case
+else
+  # use the string error message however you wish
+```
+
+On success, `inspect` returns null. On failure, it returns an error message as a string.
+
+## Checking status and rationale separately
+
+For performance reasons, both `check` and `inspect` are implemented in terms
+of two separate internal functions - `verify` and `explain`.
+
+```nix
+{ korora }:
+let
+  t = korora.string;
+  value = 1;
+in
+if t.verify value then
+  # handle success case
+else
+  let
+    error = t.explain value;
+  in
+  # use the error message however you wish
+```
+
+`verify` returns true/false, which returns whether the typecheck passed.
+`explain` returns a string representing _why_ the typecheck failed. This
+function should only be called if `verify value == false`.
+
+This allows polymorphic types to be very fast, as they only need to call the
+`verify` functions of subtypes. `explain` is only called recursively if the
+top-level type fails.
+
+# Examples
+For usage examples, see [tests.nix](./tests.nix).
+
+# Reference
+
+## `types.new`
+
+Declare a custom type.
+
+structured function argument
+
+: `name`
+
+  : Name of the type as a string
+
+  `verify`
+
+  : Verification function. Returns true/false representing a success/failure.
+
+  `explain`
+
+  : Function to generate an error message when the verify function fails.
+
+
+## `types.typedef`
+
+Declare a custom type using a bool function
+
+Deprecated, use `types.new` instead.
+
+`name`
+
+: Name of the type as a string
+
+
+`verify`
+
+: Basic verification function returning a bool.
+
+
+## `types.typedef'`
+
+Declare a custom type using an optional<string> function.
+
+Deprecated, use `types.new` instead.
+
+`name`
+
+: Name of the type as a string
+
+
+`verify`
+
+: Verification function returning null on success & a string with error message on error.
+
+
+## `types.typeError`
+
+Basic error function. Used internally, but also useful to throw errors in a
+custom type.
+
+`name`
+
+: Name of the type as a string
+
+
+`v`
+
+: value that failed the type check
+
+
+## `types.toPretty`
+
+Used internally, but also useful in documentation generation.
+
+## `types.string`
+
+String
+
+## `types.any`
+
+Any
+
+## `types.never`
+
+Never
+
+## `types.int`
+
+Int
+
+## `types.float`
+
+Single precision floating point
+
+## `types.number`
+
+Either an int or a float
+
+## `types.bool`
+
+Bool
+
+## `types.null`
+
+Null
+
+## `types.attrs`
+
+Attribute with undefined attribute types
+
+## `types.list`
+
+Attribute with undefined element types
+
+## `types.function`
+
+Function
+
+## `types.path`
+
+Path
+
+## `types.pathLike`
+
+Value that may not technically be a path, but has path-like properties
+Either an actual path `./foo`, a derivation, or a string
+
+## `types.derivation`
+
+Derivation
+
+## `types.type`
+
+Type
+
+## `types.nullOr`
+
+nullOr<t>
+
+`t`
+
+: Null or t
+
+
+## `types.listOf`
+
+listOf<t>
+
+`t`
+
+: Element type
+
+
+## `types.attrsOf`
+
+attrsOf<t>
+
+`t`
+
+: Attribute value type
+
+
+## `types.union`
+
+union<types...>
+
+`types`
+
+: Any of <t>
+
+
+## `types.either`
+
+either<t1,t2>
+
+Like 'union', but without an `any` call. Slight micro-optimization
+for types that are checked very often.
+
+`t1`
+
+: Either t1
+
+
+`t2`
+
+: Or t2
+
+
+## `types.intersection`
+
+intersection<types...>
+
+`types`
+
+: All of <t>
+
+
+## `types.both`
+
+both<t1,t2>
+
+Like 'intersection', but without an `all` call. Slight micro-optimization
+for types that are checked very often.
+
+`t1`
+
+: Both t1
+
+
+`t2`
+
+: And t2
+
+
+## `types.rename`
+
+rename<name, type>
+
+Because some polymorphic types such as attrsOf inherits names from it's
+sub-types we need to erase the name to not cause infinite recursion.
+
+#### Example:
+```nix
+myType = types.attrsOf (
+  types.rename "eitherType" (types.union [
+    types.string
+    myType
+  ])
+);
+```
+
+`name`
+
+: Function argument
+
+
+`type`
+
+: Function argument
+
+
+## `types.struct`
+
+struct<name, members...>
+
+#### Example
+```nix
+korora.struct "myStruct" {
+  foo = types.string;
+  bar = types.int;
+  baz = types.optionalAttr types.bool;
+}
+```
+
+### Features
+
+#### Totality
+
+By default, all attribute names must be present in a struct (modulo
+`optionalAttr`). It is possible to override this by specifying _totality_.
+
+```nix
+(korora.struct "myStruct" {
+  foo = types.string;
+}).override { total = false; }
+```
+
+This means that a `myStruct` struct can have any of the keys omitted. Thus these are valid:
+```nix
+let
+  s1 = { };
+  s2 = { foo = "bar"; }
+in ...
+```
+
+#### Unknown attribute names
+
+By default, unknown attribute names are not allowed.
+
+It is possible to override this by specifying `unknown` on struct creation:
+```nix
+(korora.struct "myStruct" {
+  foo = types.string;
+}).override { unknown = true; }
+```
+
+This means that
+```nix
+{
+  foo = "bar";
+  baz = "hello";
+}
+```
+is normally invalid, but works when `unknown` is set to `true`.
+
+Because Nix lacks primitive operations to iterate over attribute sets dynamically without
+allocation this function allocates one intermediate attribute set per struct verification.
+
+#### Custom invariants
+
+Custom struct verification functions can be added as such:
+```nix
+(types.struct "testStruct2" {
+  x = types.int;
+  y = types.int;
+}).override {
+  verify = v: if v.x + v.y == 2 then "VERBOTEN" else null;
+};
+```
+
+#### Tips
+
+Setting `total = false` is equivalent to using `optionalAttr` for every
+type. However, the algorithm that's used is different.
+
+When `total = true` (the default), structs iterate through every member,
+including optional members. If a member wasn't specified, but was optional,
+they simply skip the current iteration.
+
+When `total = false`, structs instead iterate through every attribute that's
+actually specified. This improves performance when most of the attributes
+are specified rarely.
+
+If your struct requires some attributes to be specified, but most optional
+attributes are never set, it may be worth it to set `total = false`,
+and check for the required elements yourself in a custom `verify` function.
+
+For example:
+```nix
+(types.struct "testStruct3" {
+  requiredAttribute = types.int;
+  optionalA = types.int;
+  optionalB = types.string;
+  optionalC = types.functoin;
+}).override {
+  total = false;
+  verify = v: v ? requiredAttribute;
+}
+```
+
+#### Function signature
+
+## `types.optionalAttr`
+
+optionalAttr<t>
+
+`t`
+
+: Function argument
+
+
+## `types.enum`
+
+enum<name, elems...>
+
+`name`
+
+: Name of enum type as a string
+
+
+`elems`
+
+: List of allowable enum members
+
+
+## `types.tuple`
+
+tuple<elems...>
+
+`types`
+
+: List of tuple member types
+
+
+## `types.defun`
+
+Create a wrapped type checked function.
+
+`name`
+
+: Function argument
+
+
+`paramTypes`
+
+: Function argument
+
+
+`resultType`
+
+: Function argument
+
+
+

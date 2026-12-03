@@ -1,4 +1,5 @@
-{
+{pkgs}:
+pkgs.callPackage ({
   lib,
   stdenv,
   buildBazelPackage,
@@ -119,4 +120,4 @@ in
         newam
       ];
     };
-  }
+  }) {}
